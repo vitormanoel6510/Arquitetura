@@ -12,7 +12,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 
-SESSION_LIFETIME_SECONDS = 8 * 60 * 60
+ACCESS_GRANT_LIFETIME_SECONDS = 60
+MAX_ACCESS_GRANTS = 10_000
 MAX_LOGIN_BODY_BYTES = 8192
 PASSWORD_SALT_BYTES = 16
 PASSWORD_HASH_BYTES = 32
@@ -115,7 +116,7 @@ class AuthServer(ThreadingHTTPServer):
     def __init__(self, address, settings: Settings):
         super().__init__(address, AuthHandler)
         self.settings = settings
-        self.sessions: dict[str, float] = {}
+        self.access_grants: dict[str, float] = {}
         self.login_attempts: dict[str, LoginAttempt] = {}
         self.state_lock = threading.Lock()
 
@@ -128,7 +129,7 @@ class AuthHandler(BaseHTTPRequestHandler):
             self._send_html(404, "<!doctype html><title>Não encontrado</title>")
             return
 
-        if not self._authenticated():
+        if not self._consume_access_grant():
             self._send_login(200)
             return
 
@@ -138,7 +139,12 @@ class AuthHandler(BaseHTTPRequestHandler):
             self._send_html(500, "<!doctype html><title>Erro interno</title>")
             return
 
-        self._send_html(200, page.decode("utf-8"), APP_CSP)
+        self._send_html(
+            200,
+            page.decode("utf-8"),
+            APP_CSP,
+            {"Set-Cookie": self._access_cookie("", 0)},
+        )
 
     def do_POST(self):
         path = urlsplit(self.path).path
@@ -202,18 +208,26 @@ class AuthHandler(BaseHTTPRequestHandler):
 
         with self.server.state_lock:
             self.server.login_attempts.pop(client_address, None)
+            self.server.access_grants = {
+                key: expiry
+                for key, expiry in self.server.access_grants.items()
+                if expiry > now
+            }
+            if len(self.server.access_grants) >= MAX_ACCESS_GRANTS:
+                self._send_html(503, "<!doctype html><title>Tente novamente mais tarde</title>")
+                return
             token = secrets.token_urlsafe(32)
-            self.server.sessions[token] = now + SESSION_LIFETIME_SECONDS
+            self.server.access_grants[token] = now + ACCESS_GRANT_LIFETIME_SECONDS
 
-        cookie = self._session_cookie(token, SESSION_LIFETIME_SECONDS)
+        cookie = self._access_cookie(token, ACCESS_GRANT_LIFETIME_SECONDS)
         self._redirect("/", cookie)
 
     def _handle_logout(self):
         token = self._session_token()
         if token:
             with self.server.state_lock:
-                self.server.sessions.pop(token, None)
-        self._redirect("/", self._session_cookie("", 0))
+                self.server.access_grants.pop(token, None)
+        self._redirect("/", self._access_cookie("", 0))
 
     def _read_login_form(self):
         content_length = self.headers.get("Content-Length", "")
@@ -253,19 +267,14 @@ class AuthHandler(BaseHTTPRequestHandler):
                 attempt.locked_until = now + LOGIN_LOCK_SECONDS
             return True
 
-    def _authenticated(self) -> bool:
+    def _consume_access_grant(self) -> bool:
         token = self._session_token()
         if not token:
             return False
         now = time.time()
         with self.server.state_lock:
-            expires_at = self.server.sessions.get(token)
-            if expires_at is None:
-                return False
-            if expires_at <= now:
-                self.server.sessions.pop(token, None)
-                return False
-            return True
+            expires_at = self.server.access_grants.pop(token, None)
+        return expires_at is not None and expires_at > now
 
     def _session_token(self):
         cookie = http.cookies.SimpleCookie()
@@ -279,7 +288,7 @@ class AuthHandler(BaseHTTPRequestHandler):
     def _cookie_name(self):
         return "__Host-traco_session" if self.server.settings.cookie_secure else COOKIE_NAME
 
-    def _session_cookie(self, token: str, max_age: int):
+    def _access_cookie(self, token: str, max_age: int):
         parts = [
             f"{self._cookie_name()}={token}",
             "Path=/",

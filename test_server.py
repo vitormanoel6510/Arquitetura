@@ -28,14 +28,14 @@ class AuthenticationTests(unittest.TestCase):
         connection.close()
         return result
 
-    def test_site_is_not_returned_without_a_session(self):
+    def test_site_is_not_returned_without_a_login_grant(self):
         status, _, body = self.request("GET", "/")
 
         self.assertEqual(status, 200)
         self.assertIn(b"Acesso administrativo", body)
         self.assertNotIn(b"Do primeiro croqui", body)
 
-    def test_valid_login_grants_access_and_logout_revokes_it(self):
+    def test_valid_login_grants_one_page_load_then_requires_login_again(self):
         body = urlencode({"username": "admin", "password": "TesteSeguro123!"})
         status, headers, _ = self.request(
             "POST",
@@ -45,11 +45,24 @@ class AuthenticationTests(unittest.TestCase):
         )
 
         self.assertEqual(status, 303)
-        cookie = next(value for name, value in headers if name.lower() == "set-cookie")
+        set_cookie = next(value for name, value in headers if name.lower() == "set-cookie")
+        self.assertIn("Max-Age=60", set_cookie)
+        cookie = set_cookie
         cookie_pair = cookie.split(";", 1)[0]
-        status, _, page = self.request("GET", "/", headers={"Cookie": cookie_pair})
+        status, page_headers, page = self.request(
+            "GET", "/", headers={"Cookie": cookie_pair}
+        )
         self.assertEqual(status, 200)
         self.assertIn(b"Do primeiro croqui", page)
+        self.assertIn("Max-Age=0", next(
+            value for name, value in page_headers if name.lower() == "set-cookie"
+        ))
+
+        status, _, page = self.request(
+            "GET", "/", headers={"Cookie": cookie_pair}
+        )
+        self.assertEqual(status, 200)
+        self.assertIn(b"Acesso administrativo", page)
 
         status, logout_headers, _ = self.request(
             "POST", "/logout", headers={"Cookie": cookie_pair}
@@ -59,11 +72,7 @@ class AuthenticationTests(unittest.TestCase):
             value for name, value in logout_headers if name.lower() == "set-cookie"
         ))
 
-        status, _, page = self.request("GET", "/", headers={"Cookie": cookie_pair})
-        self.assertEqual(status, 200)
-        self.assertIn(b"Acesso administrativo", page)
-
-    def test_invalid_login_does_not_create_a_session(self):
+    def test_invalid_login_does_not_create_a_login_grant(self):
         body = urlencode({"username": "admin", "password": "senha-incorreta"})
         status, headers, response_body = self.request(
             "POST",

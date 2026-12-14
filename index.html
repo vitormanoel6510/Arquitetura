@@ -1366,6 +1366,10 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script>
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) window.location.replace("/");
+    });
+
     const STORAGE_KEY = "traco-studio-state-v1";
     const stages = ["Briefing", "Leitura do lugar", "Conceito", "Anteprojeto", "Apresentação"];
     const starterProjects = [
