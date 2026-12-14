@@ -14,7 +14,7 @@ Configure `ADMIN_USERNAME` e `ADMIN_PASSWORD` como variáveis secretas na plataf
 
 Hospedagem apenas estática, como GitHub Pages, não executa `server.py` e não protege o site; é necessário publicar o backend em um serviço que execute Python.
 
-O login é solicitado toda vez que a página é aberta ou atualizada. Após a autenticação, um comprovante de uso único autoriza apenas o carregamento dessa página e expira em um minuto. O bloqueio temporário após cinco senhas incorretas é mantido em memória. Execute uma única instância do servidor: comprovantes e bloqueios não são compartilhados entre processos. Os dados do painel continuam armazenados no navegador, como antes; a autenticação protege o acesso à página, mas não sincroniza os dados entre dispositivos.
+O login é solicitado toda vez que a página é aberta ou atualizada. Após a autenticação, um comprovante de uso único autoriza apenas o carregamento dessa página e expira em um minuto. O bloqueio temporário após cinco senhas incorretas é mantido em memória. Execute uma única instância do servidor: comprovantes e bloqueios não são compartilhados entre processos. Os dados do painel, incluindo imagens de projeto JPG, PNG ou WebP comprimidas, continuam armazenados no navegador, como antes; cada imagem tem limite de 10 MB antes da compressão e até 200 KB depois. A autenticação protege o acesso à página, mas não sincroniza os dados entre dispositivos.
 
 ## Testes
 

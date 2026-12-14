@@ -492,6 +492,41 @@
       box-shadow: var(--shadow);
     }
 
+    .project-image {
+      display: block;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      margin-bottom: 15px;
+      border-radius: 9px;
+      background: #f0f1eb;
+      object-fit: cover;
+    }
+
+    .image-preview[hidden],
+    .detail-image[hidden] {
+      display: none;
+    }
+
+    .image-preview {
+      display: block;
+      width: min(100%, 360px);
+      max-height: 220px;
+      margin-top: 10px;
+      border-radius: 9px;
+      background: #f0f1eb;
+      object-fit: cover;
+    }
+
+    .detail-image {
+      display: block;
+      width: 100%;
+      max-height: 360px;
+      margin: 0 0 20px;
+      border-radius: 10px;
+      background: #f0f1eb;
+      object-fit: cover;
+    }
+
     .project-topline {
       display: flex;
       align-items: center;
@@ -1303,6 +1338,12 @@
           <label for="project-place-input">Local ou contexto</label>
           <input id="project-place-input" name="place" type="text" maxlength="100" placeholder="Ex.: Bairro, cidade ou terreno">
         </div>
+        <div class="field full">
+          <label for="project-image-input">Imagem do projeto (opcional)</label>
+          <input id="project-image-input" name="image" type="file" accept="image/jpeg,image/png,image/webp">
+          <span class="notes-saved">JPG, PNG ou WebP. A imagem será redimensionada para caber no armazenamento deste navegador.</span>
+          <img class="image-preview" id="project-image-preview" alt="Pré-visualização da imagem do projeto" hidden>
+        </div>
       </div>
       <div class="form-actions">
         <button class="secondary-button" type="button" data-close-dialog>Cancelar</button>
@@ -1342,6 +1383,14 @@
           <div class="detail-meta"><span class="project-type" id="detail-deadline"></span></div>
         </div>
         <button class="icon-button" type="button" data-close-dialog aria-label="Fechar">×</button>
+      </div>
+      <img class="detail-image" id="detail-image" alt="" hidden>
+      <div class="field">
+        <label for="detail-image-input">Imagem do projeto</label>
+        <input id="detail-image-input" type="file" accept="image/jpeg,image/png,image/webp">
+        <span class="notes-saved">JPG, PNG ou WebP, até 10 MB.</span>
+        <button class="secondary-button" id="remove-project-image" type="button" hidden>Remover imagem</button>
+        <span class="notes-saved" id="detail-image-status" aria-live="polite"></span>
       </div>
 
       <p class="stage-label">Etapa do projeto · selecione para atualizar</p>
@@ -1422,9 +1471,31 @@
     const detailNotes = document.querySelector("#detail-notes");
     const notesSaved = document.querySelector("#notes-saved");
     const studentNameInput = document.querySelector("#student-name-input");
+    const projectImageInput = document.querySelector("#project-image-input");
+    const projectImagePreview = document.querySelector("#project-image-preview");
+    const detailImageInput = document.querySelector("#detail-image-input");
+    const removeProjectImageButton = document.querySelector("#remove-project-image");
+    const detailImageStatus = document.querySelector("#detail-image-status");
+    let imagePreviewUrl = null;
 
     function saveState() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    function saveProjectImage(project, image) {
+      const previousImage = project.image;
+      project.image = image;
+      try {
+        saveState();
+        return true;
+      } catch (error) {
+        project.image = previousImage;
+        if (error.name === "QuotaExceededError" || error.name === "NS_ERROR_DOM_QUOTA_REACHED") {
+          showToast("Não há espaço suficiente neste navegador para salvar a imagem.");
+          return false;
+        }
+        throw error;
+      }
     }
 
     function createId() {
@@ -1450,6 +1521,70 @@
       toast.classList.add("show");
       window.clearTimeout(toastTimer);
       toastTimer = window.setTimeout(() => toast.classList.remove("show"), 2600);
+    }
+
+    async function createProjectImage(file) {
+      const maxFileSize = 10 * 1024 * 1024;
+      const maxPixels = 40000000;
+      const maxStoredSize = 200 * 1024;
+      if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+        const error = new Error("Escolha uma imagem JPG, PNG ou WebP.");
+        error.name = "InvalidImageError";
+        throw error;
+      }
+      if (file.size > maxFileSize) {
+        const error = new Error("A imagem deve ter no máximo 10 MB.");
+        error.name = "InvalidImageError";
+        throw error;
+      }
+
+      let bitmap;
+      try {
+        bitmap = await createImageBitmap(file);
+      } catch {
+        const error = new Error("Não foi possível abrir a imagem. Escolha outro arquivo.");
+        error.name = "InvalidImageError";
+        throw error;
+      }
+
+      try {
+        if (bitmap.width * bitmap.height > maxPixels) {
+          const error = new Error("A resolução da imagem é muito alta. Reduza-a e tente novamente.");
+          error.name = "InvalidImageError";
+          throw error;
+        }
+
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("Não foi possível preparar a imagem.");
+
+        const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+
+        const imageBlob = await new Promise((resolve, reject) => {
+          canvas.toBlob((blob) => {
+            if (blob) resolve(blob);
+            else reject(new Error("Não foi possível comprimir a imagem."));
+          }, "image/webp", 0.75);
+        });
+        if (imageBlob.size > maxStoredSize) {
+          const error = new Error("A imagem ainda ficou muito grande após a compressão. Escolha uma imagem menor.");
+          error.name = "InvalidImageError";
+          throw error;
+        }
+
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.addEventListener("load", () => resolve(reader.result), { once: true });
+          reader.addEventListener("error", () => reject(new Error("Não foi possível ler a imagem comprimida.")), { once: true });
+          reader.readAsDataURL(imageBlob);
+        });
+        return dataUrl;
+      } finally {
+        bitmap.close();
+      }
     }
 
     function renderStats() {
@@ -1503,6 +1638,14 @@
 
         const title = document.createElement("h3");
         title.textContent = project.title;
+        if (project.image) {
+          const image = document.createElement("img");
+          image.className = "project-image";
+          image.src = project.image;
+          image.alt = `Imagem do projeto ${project.title}`;
+          image.loading = "lazy";
+          card.append(image);
+        }
         const place = document.createElement("p");
         place.className = "project-place";
         place.textContent = project.place || "Local não informado";
@@ -1691,6 +1834,13 @@
       document.querySelector("#detail-type").textContent = project.type;
       document.querySelector("#detail-place").textContent = project.place || "Local não informado";
       document.querySelector("#detail-deadline").textContent = `Entrega · ${formatDate(project.deadline)}`;
+      const detailImage = document.querySelector("#detail-image");
+      detailImage.hidden = !project.image;
+      detailImage.src = project.image || "";
+      detailImage.alt = project.image ? `Imagem do projeto ${project.title}` : "";
+      detailImageInput.value = "";
+      removeProjectImageButton.hidden = !project.image;
+      detailImageStatus.textContent = "";
       document.querySelector("#detail-stages").replaceChildren();
 
       stages.forEach((stageName, index) => {
@@ -1757,28 +1907,117 @@
       button.addEventListener("click", () => button.closest("dialog").close());
     });
 
-    document.querySelector("#create-form").addEventListener("submit", (event) => {
-      event.preventDefault();
-      const formData = new FormData(event.currentTarget);
-      const project = {
-        id: createId(),
-        title: String(formData.get("title")).trim(),
-        type: String(formData.get("type")),
-        place: String(formData.get("place")).trim(),
-        deadline: String(formData.get("deadline")),
-        stage: 0,
-        tasks: [],
-        notes: ""
-      };
+    projectImageInput.addEventListener("change", () => {
+      if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+      imagePreviewUrl = null;
+      const file = projectImageInput.files[0];
+      projectImagePreview.hidden = !file;
+      if (file) {
+        imagePreviewUrl = URL.createObjectURL(file);
+        projectImagePreview.src = imagePreviewUrl;
+      } else {
+        projectImagePreview.removeAttribute("src");
+      }
+    });
 
-      if (!project.title) return;
-      state.projects.unshift(project);
-      saveState();
-      render();
-      event.currentTarget.reset();
-      createDialog.close();
-      showToast("Projeto criado. Bom trabalho!");
-      openProject(project.id);
+    detailImageInput.addEventListener("change", async () => {
+      const project = getActiveProject();
+      const imageFile = detailImageInput.files[0];
+      if (!project || !imageFile) return;
+
+      detailImageInput.disabled = true;
+      detailImageStatus.textContent = "Preparando imagem…";
+      try {
+        const image = await createProjectImage(imageFile);
+        if (!saveProjectImage(project, image)) {
+          detailImageStatus.textContent = "";
+          return;
+        }
+        const detailImage = document.querySelector("#detail-image");
+        detailImage.src = image;
+        detailImage.alt = `Imagem do projeto ${project.title}`;
+        detailImage.hidden = false;
+        removeProjectImageButton.hidden = false;
+        detailImageStatus.textContent = "Imagem salva neste navegador.";
+        renderProjects();
+      } catch (error) {
+        if (error.name === "InvalidImageError") {
+          showToast(error.message);
+        } else {
+          console.error("Não foi possível salvar a imagem do projeto.", error);
+          showToast("Não foi possível salvar a imagem. Tente novamente.");
+        }
+        detailImageStatus.textContent = "";
+      } finally {
+        detailImageInput.disabled = false;
+        detailImageInput.value = "";
+      }
+    });
+
+    removeProjectImageButton.addEventListener("click", () => {
+      const project = getActiveProject();
+      if (!project || !project.image || !saveProjectImage(project, "")) return;
+      const detailImage = document.querySelector("#detail-image");
+      detailImage.removeAttribute("src");
+      detailImage.alt = "";
+      detailImage.hidden = true;
+      removeProjectImageButton.hidden = true;
+      detailImageStatus.textContent = "Imagem removida.";
+      renderProjects();
+    });
+
+    document.querySelector("#create-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const submitButton = form.querySelector('button[type="submit"]');
+      submitButton.disabled = true;
+      try {
+        const formData = new FormData(form);
+        const title = String(formData.get("title")).trim();
+        if (!title) return;
+        const imageFile = projectImageInput.files[0];
+        const project = {
+          id: createId(),
+          title,
+          type: String(formData.get("type")),
+          place: String(formData.get("place")).trim(),
+          deadline: String(formData.get("deadline")),
+          stage: 0,
+          tasks: [],
+          notes: "",
+          image: imageFile ? await createProjectImage(imageFile) : ""
+        };
+
+        state.projects.unshift(project);
+        try {
+          saveState();
+        } catch (error) {
+          state.projects.shift();
+          if (error.name === "QuotaExceededError" || error.name === "NS_ERROR_DOM_QUOTA_REACHED") {
+            showToast("Não há espaço suficiente neste navegador para salvar o projeto e a imagem.");
+            return;
+          }
+          throw error;
+        }
+        render();
+        form.reset();
+        projectImagePreview.hidden = true;
+        projectImagePreview.removeAttribute("src");
+        if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+        imagePreviewUrl = null;
+        createDialog.close();
+        showToast("Projeto criado. Bom trabalho!");
+        openProject(project.id);
+      } catch (error) {
+        if (error.name === "InvalidImageError") {
+          showToast(error.message);
+          return;
+        }
+        console.error("Não foi possível criar o projeto.", error);
+        showToast("Não foi possível criar o projeto. Tente novamente.");
+      } finally {
+        submitButton.disabled = false;
+      }
     });
 
     detailTaskForm.addEventListener("submit", (event) => {
