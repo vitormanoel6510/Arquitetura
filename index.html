@@ -492,18 +492,76 @@
       box-shadow: var(--shadow);
     }
 
-    .project-image {
+    .image-carousel {
+      position: relative;
+      overflow: hidden;
+      border-radius: 9px;
+      background: #f0f1eb;
+    }
+
+    .project-carousel {
       display: block;
       width: 100%;
       aspect-ratio: 16 / 9;
       margin-bottom: 15px;
-      border-radius: 9px;
-      background: #f0f1eb;
+    }
+
+    .detail-carousel {
+      width: 100%;
+      max-height: 360px;
+      aspect-ratio: 16 / 9;
+      margin-bottom: 20px;
+    }
+
+    .detail-carousel[hidden] {
+      display: none;
+    }
+
+    .carousel-image {
+      display: block;
+      width: 100%;
+      height: 100%;
       object-fit: cover;
     }
 
+    .carousel-button {
+      position: absolute;
+      top: 50%;
+      display: grid;
+      width: 36px;
+      height: 36px;
+      place-items: center;
+      padding: 0;
+      transform: translateY(-50%);
+      border: 0;
+      border-radius: 50%;
+      background: rgb(255 254 250 / 92%);
+      color: var(--ink);
+      font-size: 1.25rem;
+      box-shadow: var(--shadow);
+    }
+
+    .carousel-previous {
+      left: 10px;
+    }
+
+    .carousel-next {
+      right: 10px;
+    }
+
+    .carousel-counter {
+      position: absolute;
+      right: 10px;
+      bottom: 10px;
+      padding: 4px 8px;
+      border-radius: 20px;
+      background: rgb(35 51 45 / 75%);
+      color: white;
+      font-size: 0.7rem;
+    }
+
     .image-preview[hidden],
-    .detail-image[hidden] {
+    .detail-carousel[hidden] {
       display: none;
     }
 
@@ -513,16 +571,6 @@
       max-height: 220px;
       margin-top: 10px;
       border-radius: 9px;
-      background: #f0f1eb;
-      object-fit: cover;
-    }
-
-    .detail-image {
-      display: block;
-      width: 100%;
-      max-height: 360px;
-      margin: 0 0 20px;
-      border-radius: 10px;
       background: #f0f1eb;
       object-fit: cover;
     }
@@ -1340,9 +1388,10 @@
         </div>
         <div class="field full">
           <label for="project-image-input">Imagem do projeto (opcional)</label>
-          <input id="project-image-input" name="image" type="file" accept="image/jpeg,image/png,image/webp">
-          <span class="notes-saved">JPG, PNG ou WebP. A imagem será redimensionada para caber no armazenamento deste navegador.</span>
+          <input id="project-image-input" name="images" type="file" accept="image/jpeg,image/png,image/webp" multiple>
+          <span class="notes-saved">Até 10 imagens JPG, PNG ou WebP. Cada imagem será comprimida.</span>
           <img class="image-preview" id="project-image-preview" alt="Pré-visualização da imagem do projeto" hidden>
+          <span class="notes-saved" id="project-image-count" aria-live="polite"></span>
         </div>
       </div>
       <div class="form-actions">
@@ -1384,12 +1433,12 @@
         </div>
         <button class="icon-button" type="button" data-close-dialog aria-label="Fechar">×</button>
       </div>
-      <img class="detail-image" id="detail-image" alt="" hidden>
+      <div class="detail-carousel" id="detail-gallery" hidden></div>
       <div class="field">
         <label for="detail-image-input">Imagem do projeto</label>
-        <input id="detail-image-input" type="file" accept="image/jpeg,image/png,image/webp">
-        <span class="notes-saved">JPG, PNG ou WebP, até 10 MB.</span>
-        <button class="secondary-button" id="remove-project-image" type="button" hidden>Remover imagem</button>
+        <input id="detail-image-input" type="file" accept="image/jpeg,image/png,image/webp" multiple>
+        <span class="notes-saved">Adicione até 10 imagens JPG, PNG ou WebP (10 MB por arquivo).</span>
+        <button class="secondary-button" id="remove-project-image" type="button" hidden>Remover imagem atual</button>
         <span class="notes-saved" id="detail-image-status" aria-live="polite"></span>
       </div>
 
@@ -1420,6 +1469,7 @@
     });
 
     const STORAGE_KEY = "traco-studio-state-v1";
+    const MAX_PROJECT_IMAGES = 10;
     const stages = ["Briefing", "Leitura do lugar", "Conceito", "Anteprojeto", "Apresentação"];
     const starterProjects = [
       {
@@ -1473,25 +1523,38 @@
     const studentNameInput = document.querySelector("#student-name-input");
     const projectImageInput = document.querySelector("#project-image-input");
     const projectImagePreview = document.querySelector("#project-image-preview");
+    const projectImageCount = document.querySelector("#project-image-count");
     const detailImageInput = document.querySelector("#detail-image-input");
+    const detailGallery = document.querySelector("#detail-gallery");
     const removeProjectImageButton = document.querySelector("#remove-project-image");
     const detailImageStatus = document.querySelector("#detail-image-status");
     let imagePreviewUrl = null;
+    let activeImageIndex = 0;
 
     function saveState() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     }
 
-    function saveProjectImage(project, image) {
+    function getProjectImages(project) {
+      if (Array.isArray(project.images)) return project.images;
+      return typeof project.image === "string" && project.image ? [project.image] : [];
+    }
+
+    function saveProjectImages(project, images) {
+      const previousImages = project.images;
       const previousImage = project.image;
-      project.image = image;
+      project.images = images;
+      delete project.image;
       try {
         saveState();
         return true;
       } catch (error) {
-        project.image = previousImage;
+        if (previousImages === undefined) delete project.images;
+        else project.images = previousImages;
+        if (previousImage === undefined) delete project.image;
+        else project.image = previousImage;
         if (error.name === "QuotaExceededError" || error.name === "NS_ERROR_DOM_QUOTA_REACHED") {
-          showToast("Não há espaço suficiente neste navegador para salvar a imagem.");
+          showToast("Não há espaço suficiente neste navegador para salvar as imagens.");
           return false;
         }
         throw error;
@@ -1587,6 +1650,80 @@
       }
     }
 
+    async function createProjectImages(files) {
+      if (files.length > MAX_PROJECT_IMAGES) {
+        const error = new Error(`Adicione no máximo ${MAX_PROJECT_IMAGES} imagens por projeto.`);
+        error.name = "InvalidImageError";
+        throw error;
+      }
+
+      const images = [];
+      for (const file of files) images.push(await createProjectImage(file));
+      return images;
+    }
+
+    function renderImageCarousel(container, images, projectTitle, variant, onIndexChange = () => {}) {
+      container.replaceChildren();
+      container.hidden = images.length === 0;
+      if (images.length === 0) return;
+
+      container.classList.add("image-carousel", variant);
+      container.setAttribute("role", "group");
+      container.setAttribute("aria-roledescription", "carrossel");
+      container.setAttribute("aria-label", `Imagens do projeto ${projectTitle}`);
+
+      let index = 0;
+      const image = document.createElement("img");
+      image.className = "carousel-image";
+      image.loading = variant === "project-carousel" ? "lazy" : "eager";
+      const counter = document.createElement("span");
+      counter.className = "carousel-counter";
+      counter.setAttribute("aria-live", "polite");
+
+      const showImage = () => {
+        image.src = images[index];
+        image.alt = `Imagem ${index + 1} de ${images.length} do projeto ${projectTitle}`;
+        counter.textContent = `${index + 1} / ${images.length}`;
+        onIndexChange(index);
+      };
+
+      if (images.length > 1) {
+        const previous = document.createElement("button");
+        previous.type = "button";
+        previous.className = "carousel-button carousel-previous";
+        previous.setAttribute("aria-label", "Imagem anterior");
+        previous.textContent = "‹";
+        previous.addEventListener("click", () => {
+          index = (index - 1 + images.length) % images.length;
+          showImage();
+        });
+
+        const next = document.createElement("button");
+        next.type = "button";
+        next.className = "carousel-button carousel-next";
+        next.setAttribute("aria-label", "Próxima imagem");
+        next.textContent = "›";
+        next.addEventListener("click", () => {
+          index = (index + 1) % images.length;
+          showImage();
+        });
+        container.append(image, previous, next, counter);
+      } else {
+        container.append(image, counter);
+      }
+
+      showImage();
+    }
+
+    function renderDetailGallery(project) {
+      const images = getProjectImages(project);
+      activeImageIndex = images.length ? Math.min(activeImageIndex, images.length - 1) : 0;
+      renderImageCarousel(detailGallery, images, project.title, "detail-carousel", (index) => {
+        activeImageIndex = index;
+      });
+      removeProjectImageButton.hidden = images.length === 0;
+    }
+
     function renderStats() {
       const allTasks = state.projects.flatMap((project) => project.tasks);
       const completeCount = allTasks.filter((task) => task.done).length;
@@ -1638,13 +1775,11 @@
 
         const title = document.createElement("h3");
         title.textContent = project.title;
-        if (project.image) {
-          const image = document.createElement("img");
-          image.className = "project-image";
-          image.src = project.image;
-          image.alt = `Imagem do projeto ${project.title}`;
-          image.loading = "lazy";
-          card.append(image);
+        const images = getProjectImages(project);
+        if (images.length) {
+          const gallery = document.createElement("div");
+          renderImageCarousel(gallery, images, project.title, "project-carousel");
+          card.append(gallery);
         }
         const place = document.createElement("p");
         place.className = "project-place";
@@ -1834,12 +1969,9 @@
       document.querySelector("#detail-type").textContent = project.type;
       document.querySelector("#detail-place").textContent = project.place || "Local não informado";
       document.querySelector("#detail-deadline").textContent = `Entrega · ${formatDate(project.deadline)}`;
-      const detailImage = document.querySelector("#detail-image");
-      detailImage.hidden = !project.image;
-      detailImage.src = project.image || "";
-      detailImage.alt = project.image ? `Imagem do projeto ${project.title}` : "";
+      activeImageIndex = 0;
+      renderDetailGallery(project);
       detailImageInput.value = "";
-      removeProjectImageButton.hidden = !project.image;
       detailImageStatus.textContent = "";
       document.querySelector("#detail-stages").replaceChildren();
 
@@ -1910,8 +2042,12 @@
     projectImageInput.addEventListener("change", () => {
       if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
       imagePreviewUrl = null;
-      const file = projectImageInput.files[0];
+      const files = Array.from(projectImageInput.files);
+      const file = files[0];
       projectImagePreview.hidden = !file;
+      projectImageCount.textContent = files.length
+        ? `${files.length} ${files.length === 1 ? "imagem selecionada" : "imagens selecionadas"}.`
+        : "";
       if (file) {
         imagePreviewUrl = URL.createObjectURL(file);
         projectImagePreview.src = imagePreviewUrl;
@@ -1922,23 +2058,28 @@
 
     detailImageInput.addEventListener("change", async () => {
       const project = getActiveProject();
-      const imageFile = detailImageInput.files[0];
-      if (!project || !imageFile) return;
+      const files = Array.from(detailImageInput.files);
+      if (!project || !files.length) return;
+
+      const existingImages = getProjectImages(project);
+      if (existingImages.length + files.length > MAX_PROJECT_IMAGES) {
+        showToast(`Cada projeto pode ter até ${MAX_PROJECT_IMAGES} imagens.`);
+        detailImageInput.value = "";
+        return;
+      }
 
       detailImageInput.disabled = true;
-      detailImageStatus.textContent = "Preparando imagem…";
+      removeProjectImageButton.disabled = true;
+      detailImageStatus.textContent = `Preparando ${files.length === 1 ? "imagem" : "imagens"}…`;
       try {
-        const image = await createProjectImage(imageFile);
-        if (!saveProjectImage(project, image)) {
+        const newImages = await createProjectImages(files);
+        if (!saveProjectImages(project, [...existingImages, ...newImages])) {
           detailImageStatus.textContent = "";
           return;
         }
-        const detailImage = document.querySelector("#detail-image");
-        detailImage.src = image;
-        detailImage.alt = `Imagem do projeto ${project.title}`;
-        detailImage.hidden = false;
-        removeProjectImageButton.hidden = false;
-        detailImageStatus.textContent = "Imagem salva neste navegador.";
+        activeImageIndex = existingImages.length;
+        renderDetailGallery(project);
+        detailImageStatus.textContent = `${newImages.length} ${newImages.length === 1 ? "imagem salva" : "imagens salvas"} neste navegador.`;
         renderProjects();
       } catch (error) {
         if (error.name === "InvalidImageError") {
@@ -1950,18 +2091,20 @@
         detailImageStatus.textContent = "";
       } finally {
         detailImageInput.disabled = false;
+        removeProjectImageButton.disabled = false;
         detailImageInput.value = "";
       }
     });
 
     removeProjectImageButton.addEventListener("click", () => {
       const project = getActiveProject();
-      if (!project || !project.image || !saveProjectImage(project, "")) return;
-      const detailImage = document.querySelector("#detail-image");
-      detailImage.removeAttribute("src");
-      detailImage.alt = "";
-      detailImage.hidden = true;
-      removeProjectImageButton.hidden = true;
+      if (!project) return;
+      const images = getProjectImages(project);
+      if (!images.length) return;
+      const remainingImages = images.filter((_, index) => index !== activeImageIndex);
+      if (!saveProjectImages(project, remainingImages)) return;
+      activeImageIndex = Math.min(activeImageIndex, Math.max(remainingImages.length - 1, 0));
+      renderDetailGallery(project);
       detailImageStatus.textContent = "Imagem removida.";
       renderProjects();
     });
@@ -1975,7 +2118,7 @@
         const formData = new FormData(form);
         const title = String(formData.get("title")).trim();
         if (!title) return;
-        const imageFile = projectImageInput.files[0];
+        const imageFiles = Array.from(projectImageInput.files);
         const project = {
           id: createId(),
           title,
@@ -1985,7 +2128,7 @@
           stage: 0,
           tasks: [],
           notes: "",
-          image: imageFile ? await createProjectImage(imageFile) : ""
+          images: await createProjectImages(imageFiles)
         };
 
         state.projects.unshift(project);
@@ -1994,7 +2137,7 @@
         } catch (error) {
           state.projects.shift();
           if (error.name === "QuotaExceededError" || error.name === "NS_ERROR_DOM_QUOTA_REACHED") {
-            showToast("Não há espaço suficiente neste navegador para salvar o projeto e a imagem.");
+            showToast("Não há espaço suficiente neste navegador para salvar o projeto e as imagens.");
             return;
           }
           throw error;
@@ -2003,6 +2146,7 @@
         form.reset();
         projectImagePreview.hidden = true;
         projectImagePreview.removeAttribute("src");
+        projectImageCount.textContent = "";
         if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
         imagePreviewUrl = null;
         createDialog.close();
